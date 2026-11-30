@@ -1133,14 +1133,9 @@
         }
         renderToppersAndBoard(podiumEl, listEl, combined, userId);
       } else {
-        statusEl.textContent = localRecords.length > 0 ? "Local Sync" : "Check Script";
+        statusEl.textContent = localRecords.length > 0 ? "Attempts Board" : "Waiting for Attempts";
         statusEl.className = "pill amber";
         renderToppersAndBoard(podiumEl, listEl, localRecords, userId);
-        if (localRecords.length === 0) {
-          listEl.insertAdjacentHTML("beforeend", `<div style="text-align:center;color:#94a3b8;font-size:11.5px;margin-top:8px;">
-            Server unreachable. Deploy Apps Script as <b>Web App</b> (Access: <b>Anyone</b>) &amp; <button class="btn btn-secondary btn-sm" onclick="openRespectiveLeaderboard('${quizObj.id}')">🔄 Retry</button>
-          </div>`);
-        }
       }
     }
 
@@ -1484,6 +1479,26 @@
       }
       btn.textContent = "🚀 Publish Quiz for All Students";
     }
+
+
+    // Ensure current user's attempt is always included in local leaderboard view if saved
+    (function syncExistingLockToBoard() {
+      try {
+        const saved = getSavedAttempt(BUILTIN_QUIZ.id);
+        if (saved) {
+          saveLocalBoardRecord({
+            quizId: BUILTIN_QUIZ.id,
+            userId: userId,
+            name: userName,
+            username: tgUsername,
+            score: Number(saved.score || 0),
+            total: Number(saved.total || 50),
+            acc: Number(saved.accuracy || 0),
+            timeSec: Number(saved.timeSec || 0)
+          });
+        }
+      } catch (e) {}
+    })();
 
     checkOwnerAccess();
     loadRemoteQuizzes();
