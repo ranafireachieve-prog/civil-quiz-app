@@ -334,9 +334,12 @@
         <input type="password" id="adminPinInput" class="field-input" placeholder="Owner Admin PIN (Default: 2026)" />
 
         <label class="upload-label" for="adminCsvInput">
-          <span id="csvFileStatus">📂 Select .CSV File from Phone</span>
+          <span id="csvFileStatus">📂 Select .CSV File from Storage</span>
         </label>
-        <input type="file" id="adminCsvInput" accept=".csv" />
+        <input type="file" id="adminCsvInput" accept=".csv,text/csv,text/comma-separated-values,application/vnd.ms-excel,text/plain,*/*" />
+
+        <textarea id="adminCsvText" class="field-input" rows="3" placeholder="Or paste CSV rows here (Question,Option A,Option B,Option C,Option D,Correct Answer,Explanation)..." style="resize:vertical;font-size:12px;"></textarea>
+        <button type="button" class="btn btn-secondary btn-sm btn-full" style="margin-bottom:10px;" onclick="loadAdminCsvFromTextarea()">⚡ Load Pasted CSV Rows</button>
 
         <button class="btn btn-amber btn-full" id="btnPublishQuiz" onclick="publishNewQuiz()" disabled>
           🚀 Publish Quiz for All Students
@@ -1409,41 +1412,64 @@
       return result;
     }
 
+    function processAdminCsvContent(rawText, labelName) {
+      const text = String(rawText || "").replace(/^\uFEFF/, "").trim();
+      const lines = text.split(/\r?\n/).filter(l => l.trim().length > 0);
+      if (lines.length < 1) { alert("Empty CSV data."); return; }
+
+      const ansMap = { A: 0, B: 1, C: 2, D: 3, "1": 0, "2": 1, "3": 2, "4": 3 };
+      const parsed = [];
+      const firstCols = parseCSVLine(lines[0]).map(c => c.toLowerCase());
+      const startRow = (firstCols.includes("question") || firstCols.includes("option a") || firstCols.includes("correct answer")) ? 1 : 0;
+
+      for (let i = startRow; i < lines.length; i++) {
+        const cols = parseCSVLine(lines[i]);
+        if (cols.length >= 6) {
+          const rawAns = String(cols[5] || "").trim().toUpperCase().replace(/^OPTION\s+/, "");
+          const ansIdx = ansMap[rawAns];
+          if (ansIdx !== undefined && cols[0]) {
+            parsed.push({
+              id: parsed.length + 1,
+              q: cols[0],
+              options: [cols[1] || "", cols[2] || "", cols[3] || "", cols[4] || ""],
+              ans: ansIdx,
+              exp: cols[6] || ""
+            });
+          }
+        }
+      }
+
+      if (parsed.length === 0) {
+        alert("No valid questions found! Format: Question, Option A, Option B, Option C, Option D, Correct Answer (A/B/C/D), Explanation");
+        return;
+      }
+
+      parsedAdminQuestions = parsed;
+      document.getElementById("csvFileStatus").textContent = `✅ Loaded ${parsed.length} Questions (${labelName})`;
+      if (!document.getElementById("newQuizTitle").value.trim() && labelName) {
+        document.getElementById("newQuizTitle").value = labelName.replace(/\.csv$/i, "").replace(/[_-]+/g, " ");
+      }
+      document.getElementById("btnPublishQuiz").disabled = false;
+    }
+
+    function loadAdminCsvFromTextarea() {
+      const txt = document.getElementById("adminCsvText").value;
+      if (!txt.trim()) {
+        alert("Please paste CSV rows first.");
+        return;
+      }
+      processAdminCsvContent(txt, "Pasted CSV");
+    }
+
     document.getElementById("adminCsvInput").addEventListener("change", (e) => {
-      const file = e.target.files[0];
+      const file = e.target.files && e.target.files[0];
       if (!file) return;
       const reader = new FileReader();
       reader.onload = (ev) => {
-        const text = ev.target.result.replace(/^\uFEFF/, "");
-        const lines = text.split(/\r?\n/).filter(l => l.trim().length > 0);
-        if (lines.length < 2) { alert("Invalid CSV file."); return; }
-        const ansMap = { A: 0, B: 1, C: 2, D: 3 };
-        const parsed = [];
-        for (let i = 1; i < lines.length; i++) {
-          const cols = parseCSVLine(lines[i]);
-          if (cols.length >= 6) {
-            const ansIdx = ansMap[(cols[5] || "").toUpperCase()];
-            if (ansIdx !== undefined) {
-              parsed.push({
-                id: parsed.length + 1,
-                q: cols[0],
-                options: [cols[1], cols[2], cols[3], cols[4]],
-                ans: ansIdx,
-                exp: cols[6] || ""
-              });
-            }
-          }
-        }
-        if (parsed.length === 0) {
-          alert("No valid questions found! Columns must be: Question, Option A, Option B, Option C, Option D, Correct Answer, Explanation");
-          return;
-        }
-        parsedAdminQuestions = parsed;
-        document.getElementById("csvFileStatus").textContent = `✅ Loaded ${parsed.length} Questions (${file.name})`;
-        if (!document.getElementById("newQuizTitle").value.trim()) {
-          document.getElementById("newQuizTitle").value = file.name.replace(/\.csv$/i, "").replace(/[_-]+/g, " ");
-        }
-        document.getElementById("btnPublishQuiz").disabled = false;
+        processAdminCsvContent(ev.target.result, file.name);
+      };
+      reader.onerror = () => {
+        alert("Could not read file. Try pasting CSV rows below.");
       };
       reader.readAsText(file);
       e.target.value = "";
