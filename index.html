@@ -881,49 +881,62 @@
 
     let questionTimers = {}; // tracks remaining seconds per questionIndex
 
-    function startQuestionTimer() {
-      clearInterval(timerInterval);
+    function paintQuestionTimerUI(qIdx) {
       const timerBox = document.getElementById("timerBox");
       const timerNum = document.getElementById("timerNum");
       const timerArc = document.getElementById("timerArc");
 
-      if (selectedTimeLimit === 0 || isReviewMode) {
-        timerBox.style.opacity = selectedTimeLimit === 0 ? "0.35" : "1";
-        timerNum.textContent = selectedTimeLimit === 0 ? "∞" : "--";
+      if (selectedTimeLimit === 0) {
+        timerBox.style.opacity = "0.55";
+        timerNum.textContent = "∞";
         timerArc.style.strokeDashoffset = 0;
         timerArc.style.stroke = "#3b82f6";
         return;
       }
 
-      if (typeof questionTimers[currentIndex] !== "number") {
-        questionTimers[currentIndex] = selectedTimeLimit;
+      if (typeof questionTimers[qIdx] !== "number") {
+        questionTimers[qIdx] = selectedTimeLimit;
       }
-
-      function paintTimer() {
-        const rem = Math.max(0, questionTimers[currentIndex]);
-        timerNum.textContent = rem;
-        const frac = Math.min(1, Math.max(0, 1 - (rem / selectedTimeLimit)));
-        timerArc.style.strokeDashoffset = CIRCUMFERENCE * frac;
-        if (rem <= 10) timerArc.style.stroke = "#ef4444";
-        else if (rem <= 20) timerArc.style.stroke = "#f59e0b";
-        else timerArc.style.stroke = "#3b82f6";
-      }
-
+      const rem = Math.max(0, questionTimers[qIdx]);
       timerBox.style.opacity = "1";
-      paintTimer();
+      timerNum.textContent = rem;
+      const frac = Math.min(1, Math.max(0, 1 - (rem / selectedTimeLimit)));
+      timerArc.style.strokeDashoffset = CIRCUMFERENCE * frac;
+      if (rem <= 10) timerArc.style.stroke = "#ef4444";
+      else if (rem <= 20) timerArc.style.stroke = "#f59e0b";
+      else timerArc.style.stroke = "#3b82f6";
+    }
 
+    function startQuestionTimer() {
+      clearInterval(timerInterval);
+      if (selectedTimeLimit === 0) {
+        paintQuestionTimerUI(currentIndex);
+        return;
+      }
+
+      const activeQIdx = currentIndex;
+      if (typeof questionTimers[activeQIdx] !== "number") {
+        questionTimers[activeQIdx] = selectedTimeLimit;
+      }
+      paintQuestionTimerUI(activeQIdx);
+
+      // Timer keeps running continuously on the question whether attempted or not,
+      // and remains active even after answering
       timerInterval = setInterval(() => {
-        const qIdx = currentIndex;
-        if (typeof questionTimers[qIdx] !== "number") questionTimers[qIdx] = selectedTimeLimit;
-        if (questionTimers[qIdx] > 0) {
-          questionTimers[qIdx]--;
+        if (typeof questionTimers[activeQIdx] !== "number") {
+          questionTimers[activeQIdx] = selectedTimeLimit;
         }
-        if (qIdx === currentIndex && !isReviewMode) {
-          paintTimer();
-          if (questionTimers[qIdx] <= 0) {
-            clearInterval(timerInterval);
-            if (userAnswers[qIdx] === null) {
-              userAnswers[qIdx] = -1;
+        if (questionTimers[activeQIdx] > 0) {
+          questionTimers[activeQIdx]--;
+        }
+        if (activeQIdx === currentIndex) {
+          paintQuestionTimerUI(activeQIdx);
+        }
+        if (questionTimers[activeQIdx] <= 0) {
+          clearInterval(timerInterval);
+          if (!isReviewMode && userAnswers[activeQIdx] === null) {
+            userAnswers[activeQIdx] = -1;
+            if (activeQIdx === currentIndex) {
               revealAnswer(-1);
             }
           }
