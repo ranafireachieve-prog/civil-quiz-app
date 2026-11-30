@@ -292,7 +292,21 @@
       background: rgba(245, 158, 11, 0.08); color: #fde68a; font-size: 13px; font-weight: 600;
       cursor: pointer; margin-bottom: 10px;
     }
-    input[type="file"] { display: none; }
+    /* Keep the native file input available to Android/Telegram WebView.
+       Do not use display:none: some mobile WebViews won't open its picker. */
+    .csv-file-input {
+      position: absolute !important;
+      width: 1px !important;
+      height: 1px !important;
+      padding: 0 !important;
+      margin: -1px !important;
+      overflow: hidden !important;
+      clip: rect(0, 0, 0, 0) !important;
+      white-space: nowrap !important;
+      border: 0 !important;
+    }
+    #csvUploadLabel { user-select: none; -webkit-user-select: none; touch-action: manipulation; }
+    #csvUploadLabel:active { transform: scale(0.99); }
   </style>
 </head>
 <body>
@@ -333,10 +347,21 @@
         <input type="text" id="newQuizSub" class="field-input" placeholder="Subtitle (e.g. Hard Practice Set • Verified)" />
         <input type="password" id="adminPinInput" class="field-input" placeholder="Enter Owner Admin PIN" />
 
-        <button type="button" class="upload-label btn-full" onclick="triggerAdminFilePicker()">
-          <span id="csvFileStatus">📂 Pick .CSV File from Phone Storage</span>
-        </button>
-        <input type="file" id="adminCsvInput" accept="*/*" />
+        <label class="upload-label btn-full" for="adminCsvInput" id="csvUploadLabel">
+          <span id="csvFileStatus">📂 Tap to select .CSV file from phone storage</span>
+          <span aria-hidden="true">⬆️</span>
+        </label>
+        <input
+          type="file"
+          id="adminCsvInput"
+          class="csv-file-input"
+          accept=".csv,text/csv,application/csv,application/vnd.ms-excel,text/plain"
+          aria-label="Choose CSV quiz file"
+        />
+        <div id="csvReadStatus" role="status" aria-live="polite"
+             style="font-size:11.5px;color:var(--text-secondary);margin:-3px 0 10px;">
+          Supported format: CSV (.csv)
+        </div>
 
         <div style="display:flex;gap:8px;margin-bottom:10px;">
           <input type="text" id="adminCsvUrl" class="field-input" placeholder="Or paste public .csv URL..." style="margin-bottom:0;flex:1;font-size:12px;" />
@@ -1407,12 +1432,11 @@
     // =========================================================================
     // OWNER-ONLY: CSV PARSER & PUBLISH NEW QUIZ TO GOOGLE SHEETS
     // =========================================================================
+    // Native label-to-input activation is more reliable than input.click()
+    // inside Telegram's Android WebView.
     function triggerAdminFilePicker() {
       const inp = document.getElementById("adminCsvInput");
-      if (inp) {
-        inp.value = "";
-        inp.click();
-      }
+      if (inp) inp.value = "";
     }
 
     function parseDelimitedLine(line, delim) {
@@ -1542,18 +1566,67 @@
       }
     }
 
-    document.getElementById("adminCsvInput").addEventListener("change", (e) => {
-      const file = e.target.files && e.target.files[0];
-      if (!file) return;
-      const reader = new FileReader();
-      reader.onload = (ev) => {
-        processAdminCsvContent(ev.target.result, file.name);
-      };
-      reader.onerror = () => {
-        alert("Could not read file from picker. Paste CSV rows below instead.");
-      };
-      reader.readAsText(file);
-    });
+    const adminCsvInput = document.getElementById("adminCsvInput");
+
+    function setCsvPickerMessage(message, isError = false) {
+      const status = document.getElementById("csvReadStatus");
+      if (status) {
+        status.textContent = message;
+        status.style.color = isError ? "#f87171" : "#34d399";
+      }
+    }
+
+    if (adminCsvInput) {
+      adminCsvInput.addEventListener("change", async (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+
+        const fileName = file.name || "selected-file";
+        const isCsv = /\\.(csv|tsv|txt)$/i.test(fileName);
+        if (!isCsv) {
+          setCsvPickerMessage("Please choose a .csv file (not PDF/XLSX).", true);
+          alert("Please select a CSV file (.csv).");
+          e.target.value = "";
+          return;
+        }
+
+        const statusLabel = document.getElementById("csvFileStatus");
+        if (statusLabel) statusLabel.textContent = "⏳ Reading " + fileName + "...";
+        setCsvPickerMessage("Reading file…");
+
+        try {
+          let content;
+          // File.text() is supported by modern Android WebViews; retain
+          // FileReader as a fallback for older WebViews.
+          if (typeof file.text === "function") {
+            content = await file.text();
+          } else {
+            content = await new Promise((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () => resolve(reader.result);
+              reader.onerror = () => reject(reader.error || new Error("File read failed"));
+              reader.readAsText(file, "UTF-8");
+            });
+          }
+
+          if (!content || !String(content).trim()) {
+            throw new Error("The selected CSV file is empty.");
+          }
+
+          processAdminCsvContent(content, fileName);
+          if (typeof parsedAdminQuestions !== "undefined" && parsedAdminQuestions.length) {
+            setCsvPickerMessage("Successfully read " + fileName + ".");
+          } else {
+            setCsvPickerMessage("File opened, but no valid questions were detected. Check CSV columns.", true);
+          }
+        } catch (error) {
+          console.error("CSV import error:", error);
+          if (statusLabel) statusLabel.textContent = "📂 Tap to select .CSV file from phone storage";
+          setCsvPickerMessage(error.message || "Could not read this file. Try again or paste CSV text.", true);
+          alert("Could not read CSV file. Please try again or paste the CSV rows.");
+        }
+      });
+    }
 
     async function publishNewQuiz() {
       const title = document.getElementById("newQuizTitle").value.trim();
