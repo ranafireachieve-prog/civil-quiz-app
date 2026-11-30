@@ -523,6 +523,11 @@
     //    taaki Owner Panel sirf aapko automatically dikhe!
     //    (Agar khali chhodein, toh 'Q' logo par 5 baar tap karke bhi unlock kar sakte hain.)
     const OWNER_TELEGRAM_IDS = ["PASTE_OWNER_TELEGRAM_ID_HERE"];
+
+    // 3. OPTIONAL: Direct Telegram Mini App Share Link (https://t.me/BotUsername/AppShortName?startapp=quizId)
+    //    Apna Bot username (bina @) aur /newapp wala short name yahan daalein:
+    const TELEGRAM_BOT_USERNAME = "";
+    const TELEGRAM_APP_SHORT_NAME = "";
     // =========================================================================
 
     function isGlobalEnabled() {
@@ -657,7 +662,7 @@
     // Fetch all published quizzes from Google Sheets so every student sees Latest + Previous quizzes!
     async function loadRemoteQuizzes() {
       renderQuizzesList();
-      if (!isGlobalEnabled()) return;
+      if (!isGlobalEnabled()) { checkDeepLinkQuiz(); return; }
       try {
         const url = `${LEADERBOARD_API_URL}?action=quizzes&userId=${encodeURIComponent(userId)}`;
         const resp = await fetch(url, { redirect: "follow" });
@@ -669,6 +674,7 @@
           renderQuizzesList();
         }
       } catch (e) {}
+      checkDeepLinkQuiz();
     }
 
     // Render Quizzes Section (Latest + Previous quizzes, each with Attempt/Result + Respective Leaderboard)
@@ -700,7 +706,8 @@
           <div class="quiz-title">${escapeHtml(quiz.title)}</div>
           <div class="quiz-meta">${escapeHtml(quiz.subtitle)}${quiz.createdAt ? " • " + escapeHtml(quiz.createdAt) : ""}</div>
           <div class="card-actions">
-            <button class="btn btn-secondary btn-sm" onclick="openRespectiveLeaderboard('${quiz.id}')">🏆 Leaderboard</button>
+            <button class="btn btn-secondary btn-sm" onclick="openRespectiveLeaderboard('${quiz.id}')">🏆 Rank</button>
+            <button class="btn btn-secondary btn-sm" onclick="shareQuiz('${quiz.id}')">📤 Share</button>
             ${actionBtnHtml}
           </div>
         `;
@@ -1175,6 +1182,50 @@
       document.getElementById("btnSubmitQuiz").textContent = "Result";
       showScreen("screen-quiz");
       renderQuestion();
+    }
+
+    function getQuizShareUrl(quizId) {
+      if (TELEGRAM_BOT_USERNAME && TELEGRAM_APP_SHORT_NAME) {
+        return `https://t.me/${TELEGRAM_BOT_USERNAME}/${TELEGRAM_APP_SHORT_NAME}?startapp=${encodeURIComponent(quizId)}`;
+      }
+      if (TELEGRAM_BOT_USERNAME) {
+        return `https://t.me/${TELEGRAM_BOT_USERNAME}?startapp=${encodeURIComponent(quizId)}`;
+      }
+      const base = window.location.origin + window.location.pathname;
+      return `${base}?quiz=${encodeURIComponent(quizId)}`;
+    }
+
+    function shareQuiz(quizId) {
+      const found = allQuizzes.find(q => q.id === quizId);
+      if (!found) return;
+      const link = getQuizShareUrl(found.id);
+      const msg = `🚀 Get Ready - Leaderboard Starts!\n\n📝 ${found.title}\n📊 ${found.questions.length} Qs | ✅ +1 | ❌ -0.33\n🏆 Live Ranking & Toppers\n\n👇 Tap link to Start Quiz:`;
+      if (tg) {
+        const tgShare = `https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent(msg)}`;
+        tg.openTelegramLink(tgShare);
+      } else if (navigator.share) {
+        navigator.share({ title: found.title, text: msg, url: link });
+      } else {
+        navigator.clipboard.writeText(msg + "\n" + link);
+        alert("Quiz invite link copied! Paste it in your Telegram group.");
+      }
+    }
+
+    function checkDeepLinkQuiz() {
+      let targetQuizId = "";
+      if (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param) {
+        targetQuizId = String(tg.initDataUnsafe.start_param).trim();
+      }
+      if (!targetQuizId) {
+        const params = new URLSearchParams(window.location.search);
+        targetQuizId = (params.get("quiz") || params.get("startapp") || "").trim();
+      }
+      if (targetQuizId) {
+        const found = allQuizzes.find(q => q.id === targetQuizId);
+        if (found) {
+          openQuizById(found.id);
+        }
+      }
     }
 
     function shareScore() {
