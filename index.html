@@ -363,9 +363,7 @@
           <li><span>⏱️</span><span><strong>Ranking Rule:</strong> Higher Score → Faster Total Time → Higher Accuracy.</span></li>
         </ul>
 
-        <div class="lock-notice">
-          🔒 Strict Exam Mode: Har student is test ko sirf <strong>1 baar</strong> attempt kar sakta hai. Submit ke baad re-attempt allowed nahi hoga.
-        </div>
+
 
         <div style="margin-top:14px;font-size:13px;font-weight:700;color:#cbd5e1;">⏱ Select Timer per Question:</div>
         <div class="timer-select" id="timerSelect">
@@ -948,7 +946,14 @@
         return;
       }
 
-      const top3 = list.slice(0, 3);
+      // Strict priority sort: 1) Highest Marks, 2) Lowest Time Taken, 3) Highest Accuracy
+      const sorted = [...list].sort((a, b) => {
+        if (Number(b.score) !== Number(a.score)) return Number(b.score) - Number(a.score);
+        if (Number(a.timeSec) !== Number(b.timeSec)) return Number(a.timeSec) - Number(b.timeSec);
+        return Number(b.acc) - Number(a.acc);
+      });
+
+      const top3 = sorted.slice(0, 3);
       const podiumMeta = [
         { cls: "gold", medal: "🥇" },
         { cls: "silver", medal: "🥈" },
@@ -963,7 +968,7 @@
             <div class="podium-name">${escapeHtml(item.name)}</div>
             <div class="podium-user">${handle}</div>
             <div class="podium-score">${Number(item.score).toFixed(2)}/${item.total}</div>
-            <div class="podium-meta">🎯 ${item.acc}% • ⏱️ ${formatTime(item.timeSec)}</div>
+            <div class="podium-meta">⏱️ ${formatTime(item.timeSec)} • 🎯 ${item.acc}%</div>
           </div>
         `;
       });
@@ -971,8 +976,8 @@
       podiumContainer.innerHTML = podiumHtml;
 
       const medals = { 1: "🥇", 2: "🥈", 3: "🥉" };
-      list.forEach((item, idx) => {
-        const rank = item.rank || (idx + 1);
+      sorted.forEach((item, idx) => {
+        const rank = idx + 1;
         const isMe = highlightUid && String(item.userId) === String(highlightUid);
         const row = document.createElement("div");
         row.className = "lb-row" + (isMe ? " me" : "");
@@ -984,8 +989,8 @@
             ${handleHtml}
           </div>
           <div class="lb-right">
-            <div class="lb-score">${Number(item.score).toFixed(2)} / ${item.total}</div>
-            <div class="lb-sub">🎯 ${item.acc}% &nbsp;•&nbsp; ⏱️ ${formatTime(item.timeSec)}</div>
+            <div class="lb-score">${Number(item.score).toFixed(2)} / ${item.total} Marks</div>
+            <div class="lb-sub">⏱️ ${formatTime(item.timeSec)} &nbsp;•&nbsp; 🎯 ${item.acc}%</div>
           </div>
         `;
         listContainer.appendChild(row);
@@ -1009,7 +1014,7 @@
       statusEl.className = "pill";
       try {
         const url = `${LEADERBOARD_API_URL}?action=leaderboard&quizId=${encodeURIComponent(quizObj.id)}&quiz=${encodeURIComponent(quizObj.title)}&userId=${encodeURIComponent(userId)}`;
-        const resp = await fetch(url);
+        const resp = await fetch(url, { redirect: "follow" });
         const data = await resp.json();
         if (data && data.ok) {
           statusEl.textContent = `${data.totalPlayers} Students`;
@@ -1020,10 +1025,18 @@
             rankBannerEl.style.display = "inline-flex";
           }
           renderToppersAndBoard(podiumEl, listEl, data.top, userId);
+        } else {
+          throw new Error("Invalid server response");
         }
       } catch (err) {
         statusEl.textContent = "Offline";
         statusEl.className = "pill red";
+        podiumEl.innerHTML = "";
+        listEl.innerHTML = `<div style="text-align:center;color:#fca5a5;padding:14px;font-size:12.5px;line-height:1.5;">
+          Could not connect to Leaderboard server.<br/>
+          <span style="color:#94a3b8;font-size:11.5px;">Ensure Apps Script is deployed as Web App with access set to <b>Anyone</b>.</span><br/>
+          <button class="btn btn-secondary btn-sm" style="margin-top:10px;" onclick="openRespectiveLeaderboard('${quizObj.id}')">🔄 Retry</button>
+        </div>`;
       }
     }
 
@@ -1245,15 +1258,15 @@
       const msgEl = document.getElementById("adminMsg");
 
       if (!isGlobalEnabled()) {
-        alert("Pehle Google Apps Script URL ko index.html mein connect karein!");
+        alert("Please connect your Google Apps Script URL in index.html first!");
         return;
       }
       if (!title || parsedAdminQuestions.length === 0) {
-        alert("Quiz Title aur CSV file dono zaroori hain.");
+        alert("Both Quiz Title and CSV file are required.");
         return;
       }
       if (!pin) {
-        alert("Owner Admin PIN enter karein (Default: 2026).");
+        alert("Please enter the Owner Admin PIN.");
         return;
       }
 
@@ -1277,7 +1290,7 @@
         const data = await resp.json();
         if (data && data.ok) {
           msgEl.style.color = "#34d399";
-          msgEl.textContent = `✅ "${title}" live ho gaya hai! Ab sabhi students ko Quizzes section mein dikhega.`;
+          msgEl.textContent = `✅ "${title}" is now live! All students can see it in the Quizzes section.`;
           msgEl.style.display = "block";
           document.getElementById("newQuizTitle").value = "";
           document.getElementById("newQuizSub").value = "";
