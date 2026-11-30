@@ -589,6 +589,96 @@
     let allQuizzes = [BUILTIN_QUIZ];
     let serverAttempts = {}; // quizId -> {score, total, accuracy, timeSec}
     let activeQuiz = BUILTIN_QUIZ;
+    const LOCAL_BOARD_KEY = "civil_quiz_board_records_v1";
+
+    function loadLocalBoardRecords(quizId) {
+      try {
+        const all = JSON.parse(localStorage.getItem(LOCAL_BOARD_KEY) || "[]");
+        return all.filter(r => String(r.quizId) === String(quizId));
+      } catch (e) { return []; }
+    }
+
+    function saveLocalBoardRecord(rec) {
+      try {
+        const all = JSON.parse(localStorage.getItem(LOCAL_BOARD_KEY) || "[]");
+        const exists = all.some(r => String(r.quizId) === String(rec.quizId) && String(r.userId) === String(rec.userId));
+        if (!exists) {
+          all.push(rec);
+          localStorage.setItem(LOCAL_BOARD_KEY, JSON.stringify(all));
+        }
+      } catch (e) {}
+    }
+
+    function mergeBoardRecords(remoteList, localList) {
+      const map = new Map();
+      (remoteList || []).forEach(item => {
+        const k = String(item.userId || item.name);
+        map.set(k, {
+          userId: String(item.userId || ""),
+          name: item.name || "Student",
+          username: item.username || "",
+          score: Number(item.score || 0),
+          total: Number(item.total || 50),
+          acc: Number(item.acc || 0),
+          timeSec: Number(item.timeSec || 0)
+        });
+      });
+      (localList || []).forEach(item => {
+        const k = String(item.userId || item.name);
+        if (!map.has(k)) {
+          map.set(k, {
+            userId: String(item.userId || ""),
+            name: item.name || "Student",
+            username: item.username || "",
+            score: Number(item.score || 0),
+            total: Number(item.total || 50),
+            acc: Number(item.acc || 0),
+            timeSec: Number(item.timeSec || 0)
+          });
+        }
+      });
+      return Array.from(map.values());
+    }
+
+    function jsonpGet(urlStr, timeoutMs = 8000) {
+      return new Promise((resolve, reject) => {
+        const cbName = "__cb_" + Math.random().toString(36).slice(2, 10);
+        const sep = urlStr.indexOf("?") === -1 ? "?" : "&";
+        const script = document.createElement("script");
+        let done = false;
+        const timer = setTimeout(() => {
+          if (!done) {
+            done = true;
+            cleanup();
+            reject(new Error("JSONP timeout"));
+          }
+        }, timeoutMs);
+
+        function cleanup() {
+          clearTimeout(timer);
+          try { delete window[cbName]; } catch (e) {}
+          if (script && script.parentNode) script.parentNode.removeChild(script);
+        }
+
+        window[cbName] = function(data) {
+          if (!done) {
+            done = true;
+            cleanup();
+            resolve(data);
+          }
+        };
+
+        script.src = `${urlStr}${sep}callback=${cbName}&_t=${Date.now()}`;
+        script.onerror = function() {
+          if (!done) {
+            done = true;
+            cleanup();
+            reject(new Error("JSONP script error"));
+          }
+        };
+        document.body.appendChild(script);
+      });
+    }
     let currentIndex = 0;
     let selectedTimeLimit = 45;
     let timeLeft = 45;
@@ -989,7 +1079,9 @@
         const row = document.createElement("div");
         row.className = "lb-row" + (isMe ? " me" : "");
         const rankLabel = medals[rank] || `#${rank}`;
-        const handleHtml = item.username ? `<span class="lb-handle">${escapeHtml(item.username)}</span>` : "";
+        const uidDisplay = item.userId ? `ID: ${escapeHtml(item.userId)}` : "";
+        const subMeta = [item.username ? escapeHtml(item.username) : "", uidDisplay].filter(Boolean).join(" • ");
+        const handleHtml = subMeta ? `<span class="lb-handle">${subMeta}</span>` : "";
         row.innerHTML = `
           <div class="lb-left">
             <span class="lb-name">${rankLabel} ${escapeHtml(item.name)}${isMe ? ' <span style="color:#60a5fa;font-size:11px;">(You)</span>' : ''}</span>
@@ -1005,45 +1097,50 @@
     }
 
     async function fetchRespectiveLeaderboard(quizObj, podiumEl, listEl, statusEl, rankBannerEl) {
+      const localRecords = loadLocalBoardRecords(quizObj.id);
+      const baseUrl = `${LEADERBOARD_API_URL}?action=leaderboard&quizId=${encodeURIComponent(quizObj.id)}&quiz=${encodeURIComponent(quizObj.title)}&userId=${encodeURIComponent(userId)}`;
+
       if (!isGlobalEnabled()) {
-        statusEl.textContent = "Local Mode";
+        statusEl.textContent = `${localRecords.length} Attempt(s)`;
         statusEl.className = "pill amber";
-        const saved = getSavedAttempt(quizObj.id);
-        const localList = saved ? [{
-          rank: 1, userId: userId, name: userName, username: tgUsername,
-          score: saved.score, total: saved.total, acc: saved.accuracy, timeSec: saved.timeSec
-        }] : [];
-        renderToppersAndBoard(podiumEl, listEl, localList, userId);
+        renderToppersAndBoard(podiumEl, listEl, localRecords, userId);
         return;
       }
 
       statusEl.textContent = "Syncing...";
       statusEl.className = "pill";
+
+      let data = null;
       try {
-        const url = `${LEADERBOARD_API_URL}?action=leaderboard&quizId=${encodeURIComponent(quizObj.id)}&quiz=${encodeURIComponent(quizObj.title)}&userId=${encodeURIComponent(userId)}`;
-        const resp = await fetch(url, { redirect: "follow" });
-        const data = await resp.json();
-        if (data && data.ok) {
-          statusEl.textContent = `${data.totalPlayers} Students`;
-          statusEl.className = "pill green";
-          if (rankBannerEl && data.myRank) {
-            lastGlobalRank = data.myRank;
-            rankBannerEl.textContent = `🏆 Global Rank #${data.myRank} of ${data.totalPlayers}`;
-            rankBannerEl.style.display = "inline-flex";
-          }
-          renderToppersAndBoard(podiumEl, listEl, data.top, userId);
-        } else {
-          throw new Error("Invalid server response");
+        const resp = await fetch(baseUrl, { redirect: "follow" });
+        data = await resp.json();
+      } catch (e1) {
+        try {
+          data = await jsonpGet(baseUrl);
+        } catch (e2) {
+          data = null;
         }
-      } catch (err) {
-        statusEl.textContent = "Offline";
-        statusEl.className = "pill red";
-        podiumEl.innerHTML = "";
-        listEl.innerHTML = `<div style="text-align:center;color:#fca5a5;padding:14px;font-size:12.5px;line-height:1.5;">
-          Could not connect to Leaderboard server.<br/>
-          <span style="color:#94a3b8;font-size:11.5px;">Ensure Apps Script is deployed as Web App with access set to <b>Anyone</b>.</span><br/>
-          <button class="btn btn-secondary btn-sm" style="margin-top:10px;" onclick="openRespectiveLeaderboard('${quizObj.id}')">🔄 Retry</button>
-        </div>`;
+      }
+
+      if (data && data.ok) {
+        const combined = mergeBoardRecords(data.top, localRecords);
+        statusEl.textContent = `${Math.max(Number(data.totalPlayers || 0), combined.length)} Students`;
+        statusEl.className = "pill green";
+        if (rankBannerEl && data.myRank) {
+          lastGlobalRank = data.myRank;
+          rankBannerEl.textContent = `🏆 Global Rank #${data.myRank} of ${data.totalPlayers}`;
+          rankBannerEl.style.display = "inline-flex";
+        }
+        renderToppersAndBoard(podiumEl, listEl, combined, userId);
+      } else {
+        statusEl.textContent = localRecords.length > 0 ? "Local Sync" : "Check Script";
+        statusEl.className = "pill amber";
+        renderToppersAndBoard(podiumEl, listEl, localRecords, userId);
+        if (localRecords.length === 0) {
+          listEl.insertAdjacentHTML("beforeend", `<div style="text-align:center;color:#94a3b8;font-size:11.5px;margin-top:8px;">
+            Server unreachable. Deploy Apps Script as <b>Web App</b> (Access: <b>Anyone</b>) &amp; <button class="btn btn-secondary btn-sm" onclick="openRespectiveLeaderboard('${quizObj.id}')">🔄 Retry</button>
+          </div>`);
+        }
       }
     }
 
@@ -1117,6 +1214,17 @@
       };
 
       saveLockedAttempt(activeQuiz.id, attemptObj);
+      saveLocalBoardRecord({
+        quizId: activeQuiz.id,
+        userId: userId,
+        name: userName,
+        username: tgUsername,
+        score: attemptObj.score,
+        total: attemptObj.total,
+        acc: accuracy,
+        timeSec: lastTimeTakenSec
+      });
+
       document.getElementById("btnReviewAns").style.display = "flex";
       document.getElementById("resQuizTitle").textContent = activeQuiz.title;
       document.getElementById("finalScore").textContent = attemptObj.score.toFixed(2);
@@ -1141,39 +1249,51 @@
 
       statusPill.textContent = "Syncing...";
       statusPill.className = "pill";
+      const payloadObj = {
+        action: "submit_score",
+        userId: userId,
+        name: userName,
+        username: tgUsername,
+        quizId: activeQuiz.id,
+        quizTitle: activeQuiz.title,
+        score: attemptObj.score,
+        total: attemptObj.total,
+        accuracy: accuracy,
+        timeSec: lastTimeTakenSec
+      };
+
       try {
         const resp = await fetch(LEADERBOARD_API_URL, {
           method: "POST",
           redirect: "follow",
           headers: { "Content-Type": "text/plain;charset=utf-8" },
-          body: JSON.stringify({
-            action: "submit_score",
-            userId: userId,
-            name: userName,
-            username: tgUsername,
-            quizId: activeQuiz.id,
-            quizTitle: activeQuiz.title,
-            score: attemptObj.score,
-            total: attemptObj.total,
-            accuracy: accuracy,
-            timeSec: lastTimeTakenSec
-          })
+          body: JSON.stringify(payloadObj)
         });
         const data = await resp.json();
         if (data && data.ok) {
-          statusPill.textContent = `${data.totalPlayers} Students`;
+          const combined = mergeBoardRecords(data.top, loadLocalBoardRecords(activeQuiz.id));
+          statusPill.textContent = `${Math.max(Number(data.totalPlayers || 0), combined.length)} Students`;
           statusPill.className = "pill green";
           if (data.myRank) {
             lastGlobalRank = data.myRank;
             rankBanner.textContent = `🏆 Global Rank #${data.myRank} of ${data.totalPlayers}`;
             rankBanner.style.display = "inline-flex";
           }
-          renderToppersAndBoard(podiumEl, lbEl, data.top, userId);
+          renderToppersAndBoard(podiumEl, lbEl, combined, userId);
+          return;
         }
-      } catch (e) {
-        statusPill.textContent = "Offline";
-        statusPill.className = "pill red";
-      }
+      } catch (e) {}
+
+      // Fallback: try no-cors POST so Google still logs the row, then refresh via GET/JSONP
+      try {
+        await fetch(LEADERBOARD_API_URL, {
+          method: "POST",
+          mode: "no-cors",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify(payloadObj)
+        });
+      } catch (e2) {}
+      await fetchRespectiveLeaderboard(activeQuiz, podiumEl, lbEl, statusPill, rankBanner);
     }
 
     function reviewQuiz() {
