@@ -860,6 +860,7 @@
         currentIndex = 0;
         quizStartTime = Date.now();
         lastGlobalRank = null;
+        questionTimers = {};
         userAnswers = new Array(activeQuiz.questions.length).fill(null);
         document.getElementById("btnSubmitQuiz").textContent = "Submit";
         showScreen("screen-quiz");
@@ -878,38 +879,54 @@
       return { correct, wrong, skipped, score };
     }
 
+    let questionTimers = {}; // tracks remaining seconds per questionIndex
+
     function startQuestionTimer() {
       clearInterval(timerInterval);
       const timerBox = document.getElementById("timerBox");
       const timerNum = document.getElementById("timerNum");
       const timerArc = document.getElementById("timerArc");
 
-      if (selectedTimeLimit === 0 || isReviewMode || userAnswers[currentIndex] !== null) {
+      if (selectedTimeLimit === 0 || isReviewMode) {
         timerBox.style.opacity = selectedTimeLimit === 0 ? "0.35" : "1";
-        timerNum.textContent = selectedTimeLimit === 0 ? "∞" : (userAnswers[currentIndex] !== null ? "✓" : "--");
+        timerNum.textContent = selectedTimeLimit === 0 ? "∞" : "--";
         timerArc.style.strokeDashoffset = 0;
         timerArc.style.stroke = "#3b82f6";
         return;
       }
 
+      if (typeof questionTimers[currentIndex] !== "number") {
+        questionTimers[currentIndex] = selectedTimeLimit;
+      }
+
+      function paintTimer() {
+        const rem = Math.max(0, questionTimers[currentIndex]);
+        timerNum.textContent = rem;
+        const frac = Math.min(1, Math.max(0, 1 - (rem / selectedTimeLimit)));
+        timerArc.style.strokeDashoffset = CIRCUMFERENCE * frac;
+        if (rem <= 10) timerArc.style.stroke = "#ef4444";
+        else if (rem <= 20) timerArc.style.stroke = "#f59e0b";
+        else timerArc.style.stroke = "#3b82f6";
+      }
+
       timerBox.style.opacity = "1";
-      timeLeft = selectedTimeLimit;
-      timerNum.textContent = timeLeft;
-      timerArc.style.strokeDashoffset = 0;
-      timerArc.style.stroke = "#3b82f6";
+      paintTimer();
 
       timerInterval = setInterval(() => {
-        timeLeft--;
-        timerNum.textContent = timeLeft;
-        const frac = 1 - (timeLeft / selectedTimeLimit);
-        timerArc.style.strokeDashoffset = CIRCUMFERENCE * frac;
-        if (timeLeft <= 10) timerArc.style.stroke = "#ef4444";
-        else if (timeLeft <= 20) timerArc.style.stroke = "#f59e0b";
-
-        if (timeLeft <= 0) {
-          clearInterval(timerInterval);
-          userAnswers[currentIndex] = -1;
-          revealAnswer(-1);
+        const qIdx = currentIndex;
+        if (typeof questionTimers[qIdx] !== "number") questionTimers[qIdx] = selectedTimeLimit;
+        if (questionTimers[qIdx] > 0) {
+          questionTimers[qIdx]--;
+        }
+        if (qIdx === currentIndex && !isReviewMode) {
+          paintTimer();
+          if (questionTimers[qIdx] <= 0) {
+            clearInterval(timerInterval);
+            if (userAnswers[qIdx] === null) {
+              userAnswers[qIdx] = -1;
+              revealAnswer(-1);
+            }
+          }
         }
       }, 1000);
     }
@@ -959,7 +976,6 @@
 
     function selectOption(chosenIdx) {
       if (isReviewMode || userAnswers[currentIndex] !== null) return;
-      clearInterval(timerInterval);
       userAnswers[currentIndex] = chosenIdx;
 
       const isCorrect = (chosenIdx === activeQuiz.questions[currentIndex].ans);
@@ -1043,11 +1059,13 @@
         return;
       }
 
-      // Strict priority sort: 1) Highest Marks, 2) Lowest Time Taken, 3) Highest Accuracy
+      // Strict vertical ranking order: Priority 1 = Highest Marks, Priority 2 = Lowest Time Taken, Priority 3 = Highest Accuracy
       const sorted = [...list].sort((a, b) => {
-        if (Number(b.score) !== Number(a.score)) return Number(b.score) - Number(a.score);
-        if (Number(a.timeSec) !== Number(b.timeSec)) return Number(a.timeSec) - Number(b.timeSec);
-        return Number(b.acc) - Number(a.acc);
+        const markDiff = Number(b.score || 0) - Number(a.score || 0);
+        if (markDiff !== 0) return markDiff;
+        const timeDiff = Number(a.timeSec || 999999) - Number(b.timeSec || 999999);
+        if (timeDiff !== 0) return timeDiff;
+        return Number(b.acc || 0) - Number(a.acc || 0);
       });
 
       const top3 = sorted.slice(0, 3);
@@ -1123,7 +1141,7 @@
       }
 
       if (data && data.ok) {
-        const combined = mergeBoardRecords(data.top, localRecords);
+        const combined = mergeBoardRecords(data.all || data.top, localRecords);
         statusEl.textContent = `${Math.max(Number(data.totalPlayers || 0), combined.length)} Students`;
         statusEl.className = "pill green";
         if (rankBannerEl && data.myRank) {
