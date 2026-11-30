@@ -660,7 +660,7 @@
       if (!isGlobalEnabled()) return;
       try {
         const url = `${LEADERBOARD_API_URL}?action=quizzes&userId=${encodeURIComponent(userId)}`;
-        const resp = await fetch(url);
+        const resp = await fetch(url, { redirect: "follow" });
         const data = await resp.json();
         if (data && data.ok) {
           serverAttempts = data.myAttempts || {};
@@ -726,7 +726,7 @@
         showScreen("screen-loader");
         try {
           const url = `${LEADERBOARD_API_URL}?action=leaderboard&quizId=${encodeURIComponent(activeQuiz.id)}&quiz=${encodeURIComponent(activeQuiz.title)}&userId=${encodeURIComponent(userId)}`;
-          const resp = await fetch(url);
+          const resp = await fetch(url, { redirect: "follow" });
           const data = await resp.json();
           if (data && data.ok && data.alreadyAttempted && data.myAttempt) {
             const reconstructed = {
@@ -1137,6 +1137,7 @@
       try {
         const resp = await fetch(LEADERBOARD_API_URL, {
           method: "POST",
+          redirect: "follow",
           headers: { "Content-Type": "text/plain;charset=utf-8" },
           body: JSON.stringify({
             action: "submit_score",
@@ -1278,6 +1279,7 @@
       try {
         const resp = await fetch(LEADERBOARD_API_URL, {
           method: "POST",
+          redirect: "follow",
           headers: { "Content-Type": "text/plain;charset=utf-8" },
           body: JSON.stringify({
             action: "add_quiz",
